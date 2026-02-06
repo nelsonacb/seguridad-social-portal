@@ -1,0 +1,40 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sportal
+  namespace: seguridad-social
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: sportal
+  template:
+    metadata:
+      labels:
+        app: sportal
+    spec:
+      containers:
+        - name: sportal
+          image: registry.xetid.cu/empdig/her/sportal:latest
+          ports:
+            - containerPort: 80
+          env:
+            - name: EUREKA_HOST
+              valueFrom:
+                configMapKeyRef:
+                  name: her-cloud
+                  key: eureka_host
+            - name: ZIPKIN_HOST
+              valueFrom:
+                configMapKeyRef:
+                  name: her-cloud
+                  key: zipkin_host
+          resources:
+            requests:
+              memory: "512Mi"
+              cpu: "500m"
+            limits:
+              memory: "1Gi"
+              cpu: "1"
+      imagePullSecrets:
+        - name: my-registry-secret

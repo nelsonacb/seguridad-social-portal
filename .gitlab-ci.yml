@@ -1,0 +1,186 @@
+stages:
+  # Lista de etapas para los jobs, por orden de ejecución.
+  - build_and_push
+  - deploy_to_develop
+  - deploy_to_staging
+
+image:
+  # Usando la imagen de Kaniko.
+  name: registry.xetid.cu/proxy.gcr.io/kaniko-project/executor@sha256:446ddfb48a91f65e05b17edca528d9fadca8becae39e7f1d40347e68f751a711
+  entrypoint: [""]
+
+variables:
+  # Lista de variables globales
+  KANIKO_CACHE_ARGS: "--cache=true --cache-copy-layers=true --cache-ttl=24h --cache-repo=$GLOBAL_REGISTRY/$REGISTRY_PATH/$CI_PROJECT_NAME/$CI_COMMIT_REF_SLUG"
+  DEPLOYMENT_DEV_NAME: "$CI_PROJECT_NAME-dev-deployment"
+  DEPLOYMENT_STAGE_NAME: "$CI_PROJECT_NAME-staging-deployment"
+  SERVICE_DEV_NAME: "$CI_PROJECT_NAME-dev-service"
+  SERVICE_STAGE_NAME: "$CI_PROJECT_NAME-staging-service"
+  IMAGE_DEV_NAME: "$CI_PROJECT_NAME:dev-$CI_COMMIT_SHORT_SHA"
+  IMAGE_STAGE_NAME: "$CI_PROJECT_NAME:staging-$CI_COMMIT_SHORT_SHA"
+  API_GATEWAY_INGRESS: "$API_GATEWAY_INGRESS"
+  PORT: 80
+
+build_and_push:
+  stage: build_and_push
+  tags:
+    - pages_gitlab_runner
+  only:
+    - dev
+    - staging
+  before_script:
+    - NEW_APP_VERSION=$(grep '"version"' package.json | cut -d '"' -f 4 | head -n 1)
+  script:
+    - echo "CONSTRUYENDO Y PUBLICANDO LA IMAGEN [$GLOBAL_REGISTRY/$REGISTRY_PATH/$IMAGE_DEV_NAME]..."
+    - echo "CONSTRUYENDO Y PUBLICANDO LA IMAGEN [$GLOBAL_REGISTRY/$REGISTRY_PATH/$IMAGE_STAGE_NAME]..."
+    - echo "{\"auths\":{\"$GLOBAL_REGISTRY\":{\"username\":\"$REGISTRY_USERNAME\",\"password\":\"$REGISTRY_PASSWORD\"}}}" > /kaniko/.docker/config.json
+    - /kaniko/executor
+      $KANIKO_CACHE_ARGS
+      --context "$CI_PROJECT_DIR" 
+      --dockerfile "$CI_PROJECT_DIR/Dockerfile" 
+      --insecure
+      --skip-tls-verify
+      --build-arg NPM_USE_HTTP_PROXY=$GLOBAL_HTTP_PROXY
+      --build-arg http_proxy=$GLOBAL_HTTP_PROXY
+      --build-arg https_proxy=$GLOBAL_HTTP_PROXY
+      --build-arg no_proxy=$GLOBAL_HTTP_NO_PROXY
+      --build-arg PORT=$PORT
+      --build-arg API_GATEWAY_INGRESS=$API_GATEWAY_INGRESS
+      --destination "$GLOBAL_REGISTRY/$REGISTRY_PATH/$CI_PROJECT_NAME:latest"
+      --destination "$GLOBAL_REGISTRY/$REGISTRY_PATH/$IMAGE_DEV_NAME"
+
+deploy_to_develop:
+  stage: deploy_to_develop
+  tags:
+    - pages_gitlab_runner
+  only:
+    - dev
+  dependencies: []
+  image:
+    name: bitnami/kubectl:1.22.1
+    entrypoint: [""]
+  script:
+    - echo "ACTUALIZANDO DESPLIEGUE EN DEVELOP..."
+    - export KUBECONFIG=$KUBE_CONFIG_FILE
+    - |
+      # Generar el YAML del Deployment dinámicamente de [$DEPLOYMENT_DEV_NAME]
+      cat <<EOF | kubectl apply -n $PAGES_NAMESPACE -f -
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: $DEPLOYMENT_DEV_NAME
+        namespace: $PAGES_NAMESPACE
+      spec:
+        replicas: 1
+        selector:
+          matchLabels:
+            app: $DEPLOYMENT_DEV_NAME
+        template:
+          metadata:
+            labels:
+              app: $DEPLOYMENT_DEV_NAME
+          spec:
+            containers:
+              - name: $DEPLOYMENT_DEV_NAME
+                image: $GLOBAL_REGISTRY/$REGISTRY_PATH/$IMAGE_DEV_NAME  # Tag dinámico
+                ports:
+                  - containerPort: $PORT
+                env:
+                  - name: API_GATEWAY_INGRESS
+                    valueFrom:
+                      configMapKeyRef:
+                        name: pages
+                        key: api_gateway_ingress                
+                resources:
+                  requests:
+                    memory: "512Mi"
+                    cpu: "500m"
+                  limits:
+                    memory: "1Gi"
+                    cpu: "1"
+                readinessProbe:
+                  httpGet:
+                    path: /
+                    port: $PORT
+                  initialDelaySeconds: 10
+                  periodSeconds: 5
+                livenessProbe:
+                  httpGet:
+                    path: /
+                    port: $PORT
+                  initialDelaySeconds: 20
+                  periodSeconds: 10
+            imagePullSecrets:
+              - name: registrypullsecret
+      EOF      
+    - echo "Despliegue actualizado con la imagen $GLOBAL_REGISTRY/$REGISTRY_PATH/$IMAGE_DEV_NAME"
+    - kubectl -n $PAGES_NAMESPACE rollout status deployment/$DEPLOYMENT_DEV_NAME
+
+deploy_to_staging:
+  stage: deploy_to_staging
+  tags:
+    - pages_gitlab_runner
+  only:
+    - staging
+  dependencies: []
+  image:
+    name: bitnami/kubectl:1.22.1
+    entrypoint: [""]
+  script:
+    - echo "ACTUALIZANDO DESPLIEGUE EN STAGING..."
+    - export KUBECONFIG=$KUBE_CONFIG_FILE
+    - |
+      # Generar el YAML del Deployment dinámicamente
+      cat <<EOF | kubectl apply -n $PAGES_NAMESPACE -f -
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: $DEPLOYMENT_STAGE_NAME
+        namespace: $PAGES_NAMESPACE
+      spec:
+        replicas: 1
+        selector:
+          matchLabels:
+            app: $DEPLOYMENT_STAGE_NAME
+        template:
+          metadata:
+            labels:
+              app: $DEPLOYMENT_STAGE_NAME
+          spec:
+            containers:
+              - name: $DEPLOYMENT_STAGE_NAME
+                image: $GLOBAL_REGISTRY/$REGISTRY_PATH/$IMAGE_DEV_NAME  # Tag dinámico                
+                ports:
+                  - containerPort: $PORT
+                env:
+                  - name: PORT
+                    value: $PORT
+                  - name: API_GATEWAY_INGRESS
+                    valueFrom:
+                      configMapKeyRef:
+                        name: pages
+                        key: api_gateway_ingress                
+                resources:
+                  requests:
+                    memory: "512Mi"
+                    cpu: "500m"
+                  limits:
+                    memory: "1Gi"
+                    cpu: "1"
+                readinessProbe:
+                  httpGet:
+                    path: /
+                    port: $PORT
+                  initialDelaySeconds: 10
+                  periodSeconds: 5
+                livenessProbe:
+                  httpGet:
+                    path: /
+                    port: $PORT
+                  initialDelaySeconds: 20
+                  periodSeconds: 10
+            imagePullSecrets:
+              - name: registrypullsecret
+      EOF      
+    - echo "Despliegue actualizado con la imagen $GLOBAL_REGISTRY/$REGISTRY_PATH/$IMAGE_DEV_NAME"
+    - kubectl -n $DEPLOYMENT_STAGE_NAME rollout status deployment/$DEPLOYMENT_DEV_NAME

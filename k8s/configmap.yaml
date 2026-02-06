@@ -1,0 +1,84 @@
+kind: ConfigMap
+apiVersion: v1
+metadata:
+  name: gateway
+data:
+  application.yml: |-
+    spring:
+      cloud:
+        gateway:
+          discovery:
+            locator:
+              enabled: true
+                      routes:
+                -   id: user-service
+                    uri: lb://auth-service
+                    predicates:
+                        - Path=/ui/v1/users/**, /api/v1/users/**
+                    filters:
+                        - name: AuthFilter
+
+                -   id: auth-service
+                    uri: lb://auth-service
+                    predicates:
+                        - Path=/ui/v1/auth/**
+
+                -   id: resources-service
+                    uri: lb://auth-service
+                    predicates:
+                      - Path=/ui/v1/resources/**, /api/v1/resources/**
+                    filters:
+                      - name: AuthFilter
+
+                -   id: roles-service
+                    uri: lb://auth-service
+                    predicates:
+                        - Path=/ui/v1/roles/**, /api/v1/roles/**
+                    filters:
+                        - name: AuthFilter
+
+                -   id: permissions-service
+                    uri: lb://auth-service
+                    predicates:
+                        - Path=/ui/v1/permissions/**, /api/v1/permissions/**
+                    filters:
+                        - name: AuthFilter
+
+                -   id: storage-service
+                    uri: lb://storage-service
+                    predicates:
+                        - Path=/api/v1/storage/**
+                    filters:
+                        - AuthFilter
+
+                -   id: email-service
+                    uri: lb://email-service
+                    predicates:
+                        - Path=/ui/v1/email/**, /api/v1/email/**
+
+                -   id: notification-service
+                    uri: lb://notification-service
+                    predicates:
+                        - Path=/ui/v1/notification/**
+                    filters:
+                        - AuthFilter
+
+                -   id: websocket-service
+                    uri: lb://websocket-service
+                    predicates:
+                        - Path=/websocket/**, /api/v1/websocket/**
+
+
+                -   id: institution-service
+                    uri: lb://institution-service
+                    predicates:
+                      - Path=/ui/v1/institutions/**, /api/v1/institutions/**
+                    filters:
+                      - AuthFilter
+
+                -   id: human-service
+                    uri: lb://human-service
+                    predicates:
+                        - Path=/ui/v1/humans/**, /api/v1/humans/**
+                    filters:
+                        - AuthFilter

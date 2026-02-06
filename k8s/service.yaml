@@ -1,0 +1,13 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: seguridad-social-portal-dev-service
+  namespace: pages
+  labels:
+    app: seguridad-social-portal-dev-service
+spec:
+  ports:
+    - port: 80
+      targetPort: 80
+  selector:
+    app: seguridad-social-portal-dev-deployment
